@@ -1,1 +1,359 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Scanner - District Les Cascades</title>
+  <script src="https://unpkg.com/html5-qrcode"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px;
+      background: #f1f7f4;
+      font-family: Arial, sans-serif;
+      color: #18352b;
+    }
+    .container {
+      max-width: 520px;
+      margin: 20px auto;
+      background: white;
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 5px 22px #00000012;
+    }
+    header {
+      background: #075b43;
+      color: white;
+      text-align: center;
+      padding: 25px 15px;
+    }
+    header h2 { margin: 0 0 10px; }
+    header p { margin: 5px 0; font-size: 13px; }
+    main { padding: 20px; }
+    input, button {
+      width: 100%;
+      padding: 14px;
+      margin-top: 12px;
+      border-radius: 9px;
+      font-size: 16px;
+    }
+    input { border: 1px solid #ccd8d1; }
+    button {
+      border: 0;
+      background: #087c59;
+      color: white;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    .secondary { background: #315d4b; }
+    .hidden { display: none; }
+    .message {
+      padding: 13px;
+      margin-top: 15px;
+      border-radius: 9px;
+      background: #edf3ef;
+      overflow-wrap: anywhere;
+    }
+    .success { background: #e1f5e9; color: #126238; }
+    .error { background: #fde8e8; color: #a51e1e; }
+    .participant {
+      border: 1px solid #dce8e0;
+      padding: 15px;
+      margin-top: 15px;
+      border-radius: 10px;
+      line-height: 1.8;
+    }
+    #reader { margin-top: 18px; }
+    footer {
+      text-align: center;
+      color: #718078;
+      font-size: 12px;
+      padding: 15px;
+    }
+  </style>
+</head>
+<body>
 
+<div class="container">
+  <header>
+    <h2>DISTRICT LES CASCADES</h2>
+    <p>LANCEMENT RÉGIONAL 2026</p>
+    <p>MAN • 04 AU 06 DÉCEMBRE 2026</p>
+    <p>CONTRÔLE DES PRÉSENCES</p>
+  </header>
+
+  <main>
+    <section id="login">
+      <h3>Accès organisateur</h3>
+      <p>Saisissez votre code organisateur pour commencer.</p>
+      <input id="pin" type="password" placeholder="Code organisateur">
+      <button id="loginButton" onclick="login()">Se connecter</button>
+      <div id="loginMessage" class="message hidden"></div>
+    </section>
+
+    <section id="scannerSection" class="hidden">
+      <h3>Scanner un participant</h3>
+      <p>Placez le QR Code devant la caméra.</p>
+      <div id="reader"></div>
+
+      <div id="result" class="hidden"></div>
+
+      <button id="resumeButton" class="secondary hidden"
+        onclick="resumeScanner()">Scanner le participant suivant</button>
+
+      <button class="secondary" onclick="logout()">Fermer la session</button>
+    </section>
+  </main>
+
+  <footer>
+    District Scout Les Cascades • Man 2026
+  </footer>
+</div>
+
+<script>
+const API_URL = "https://script.google.com/macros/s/AKfycbxDsmOne77wA6u745rMdf3p1hDBGc8mAwFiJcUsgKSpg09_y-lhxAK_EGUzIdQ1oME/exec";
+
+let organizerPin = "";
+let scanner = null;
+let currentParticipant = null;
+let busy = false;
+
+async function api(action, extra = {}) {
+  const response = await fetch(API_URL, {
+    method: "POST",
+    headers: {
+      "Content-Type": "text/plain;charset=utf-8"
+    },
+    body: JSON.stringify({
+      action: action,
+      pin: organizerPin,
+      ...extra
+    })
+  });
+
+  return await response.json();
+}
+
+function showMessage(elementId, message, type) {
+  const el = document.getElementById(elementId);
+  el.className = "message " + (type || "");
+  el.textContent = message;
+}
+
+async function login() {
+  const pin = document.getElementById("pin").value.trim();
+  const button = document.getElementById("loginButton");
+
+  if (!pin) {
+    showMessage("loginMessage", "Veuillez saisir votre code.", "error");
+    return;
+  }
+
+  button.disabled = true;
+  button.textContent = "Connexion en cours...";
+
+  organizerPin = pin;
+
+  try {
+    const result = await api("login");
+
+    if (!result.ok) {
+      throw new Error(result.error || "Connexion refusée.");
+    }
+
+    document.getElementById("login").classList.add("hidden");
+    document.getElementById("scannerSection").classList.remove("hidden");
+    startScanner();
+
+  } catch (error) {
+    organizerPin = "";
+    showMessage(
+      "loginMessage",
+      "Connexion impossible : " + error.message,
+      "error"
+    );
+  } finally {
+    button.disabled = false;
+    button.textContent = "Se connecter";
+  }
+}
+
+function startScanner() {
+  if (typeof Html5QrcodeScanner === "undefined") {
+    showResult("La bibliothèque du scanner n'a pas pu être chargée.", "error");
+    return;
+  }
+
+  scanner = new Html5QrcodeScanner(
+    "reader",
+    {
+      fps: 10,
+      qrbox: { width: 250, height: 250 },
+      rememberLastUsedCamera: true
+    },
+    false
+  );
+
+  scanner.render(onScanSuccess, function() {});
+}
+
+async function onScanSuccess(decodedText) {
+  if (busy) return;
+
+  busy = true;
+
+  if (scanner) {
+    try { scanner.pause(true); } catch (e) {}
+  }
+
+  const id = decodedText.trim().toUpperCase();
+
+  if (!/^MAN-[A-Z0-9]{4}$/.test(id)) {
+    showResult("QR Code invalide. Identifiant attendu au format MAN-ABCD.", "error");
+    document.getElementById("resumeButton").classList.remove("hidden");
+    return;
+  }
+
+  showResult("Recherche du participant " + id + "...");
+
+  try {
+    const response = await api("find", { id: id });
+
+    if (!response.ok) {
+      throw new Error(response.error || "Erreur de recherche.");
+    }
+
+    const p = response.data;
+
+    if (!p) {
+      showResult("Participant introuvable : " + id, "error");
+      document.getElementById("resumeButton").classList.remove("hidden");
+      return;
+    }
+
+    currentParticipant = p;
+    displayParticipant(p);
+
+  } catch (error) {
+    showResult("Erreur de communication : " + error.message, "error");
+    document.getElementById("resumeButton").classList.remove("hidden");
+  }
+}
+
+function displayParticipant(p) {
+  const result = document.getElementById("result");
+  result.className = "participant";
+  result.innerHTML = "";
+
+  const title = document.createElement("h3");
+  title.textContent = "Participant identifié";
+  result.appendChild(title);
+
+  const fields = [
+    ["Identifiant", p.id],
+    ["Nom", p.nom],
+    ["Prénom", p.prenom],
+    ["Branche", p.branche],
+    ["Fonction", p.fonction],
+    ["District", p.district],
+    ["Présence", p.present === "Oui" ? "Déjà enregistré" : "Non enregistré"]
+  ];
+
+  fields.forEach(([label, value]) => {
+    const line = document.createElement("p");
+    line.textContent = label + " : " + (value || "Non renseigné");
+    result.appendChild(line);
+  });
+
+  if (p.present === "Oui") {
+    const warning = document.createElement("p");
+    warning.className = "message error";
+    warning.textContent = "Attention : arrivée déjà validée le " + p.arrivee;
+    result.appendChild(warning);
+  } else {
+    const button = document.createElement("button");
+    button.textContent = "VALIDER LA PRÉSENCE";
+    button.onclick = validatePresence;
+    result.appendChild(button);
+  }
+
+  document.getElementById("resumeButton").classList.remove("hidden");
+}
+
+async function validatePresence() {
+  if (!currentParticipant) return;
+
+  const buttons = document.querySelectorAll("#result button");
+  buttons.forEach(b => b.disabled = true);
+
+  try {
+    const response = await api("arrive", {
+      id: currentParticipant.id
+    });
+
+    if (!response.ok) {
+      throw new Error(response.error || "Validation impossible.");
+    }
+
+    showResult(
+      "Présence enregistrée avec succès pour " +
+      currentParticipant.prenom + " " +
+      currentParticipant.nom + ". Heure : " + response.data,
+      "success"
+    );
+
+  } catch (error) {
+    showResult("Échec de validation : " + error.message, "error");
+  }
+
+  document.getElementById("resumeButton").classList.remove("hidden");
+}
+
+function showResult(message, type) {
+  const result = document.getElementById("result");
+  result.className = "message " + (type || "");
+  result.textContent = message;
+  result.classList.remove("hidden");
+}
+
+function resumeScanner() {
+  currentParticipant = null;
+  busy = false;
+  document.getElementById("result").classList.add("hidden");
+  document.getElementById("resumeButton").classList.add("hidden");
+
+  if (scanner) {
+    try {
+      scanner.resume();
+    } catch (e) {
+      scanner.clear().then(startScanner).catch(function(error) {
+        showResult("Impossible de relancer la caméra : " + error, "error");
+      });
+    }
+  } else {
+    startScanner();
+  }
+}
+
+function logout() {
+  if (scanner) {
+    scanner.clear().catch(function() {});
+    scanner = null;
+  }
+
+  organizerPin = "";
+  currentParticipant = null;
+  busy = false;
+
+  document.getElementById("scannerSection").classList.add("hidden");
+  document.getElementById("login").classList.remove("hidden");
+  document.getElementById("pin").value = "";
+  document.getElementById("result").classList.add("hidden");
+  document.getElementById("resumeButton").classList.add("hidden");
+}
+</script>
+
+</body>
+</html>
