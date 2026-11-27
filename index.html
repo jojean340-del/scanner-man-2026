@@ -210,7 +210,7 @@ async function onScanSuccess(decodedText) {
 
   const id = decodedText.trim().toUpperCase();
 
-  if (!/^MAN26-\d{3}$/.test(id)) {
+  if (!/^MAN26-\d{5}$/) {
     showResult("QR Code invalide. Identifiant attendu au format MAN-ABCD.", "error");
     document.getElementById("resumeButton").classList.remove("hidden");
     return;
